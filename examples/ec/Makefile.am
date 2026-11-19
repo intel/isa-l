@@ -30,5 +30,6 @@
 src_include += -I $(srcdir)/examples/ec
 
 examples += examples/ec/ec_simple_example
+examples += examples/ec/ec_parity_check_example
 examples += examples/ec/ec_piggyback_example
 examples += examples/ec/raid_recovery_example

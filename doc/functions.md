@@ -63,6 +63,42 @@ then call the function for each source without clearing the outputs between
 calls. Unlike `ec_encode_data()`, this function does not overwrite the output
 buffers.
 
+#### EC Parity Verification
+
+To verify stored parity, recompute it into separate application-owned buffers
+with ec_encode_data() and compare each result with the stored parity. Reuse
+the encoding tables from ec_init_tables(), using the original coefficients
+and source ordering. See the [EC parity verification example] for a complete
+program that fills repeatable source data, generates stored parity, recomputes
+it into separately allocated buffers, compares each parity row, and frees the
+buffers.
+
+~~~c
+	// dest_try contains p separately allocated buffers of len bytes each.
+	ec_encode_data(len, k, p, g_tbls, frag_ptrs, dest_try);
+	int mismatch = 0;
+	for (int row = 0; row < p; row++) {
+		if (memcmp(dest_try[row], frag_ptrs[k + row], len) != 0) {
+			mismatch = 1;
+			break;
+		}
+	}
+~~~
+
+Do not use the stored parity buffers as outputs: doing so would overwrite the
+parity being verified. ec_encode_data() overwrites its output buffers, so they
+do not need to be initialized or cleared first. The application owns the
+temporary storage (p * len bytes plus the pointer array) and can free it or
+reuse it for subsequent checks. Follow the encoder's buffer and length
+requirements, including any alignment requirements of the library build.
+
+A mismatch indicates inconsistent fragments, but does not identify which
+fragment is corrupt or correct errors. Matching parity does not guarantee
+that the original data is intact: some changes can preserve parity. Use
+independent checksums or authentication when stronger integrity guarantees
+are needed. The RAID xor_check() and pq_check() functions check fixed parity
+schemes rather than arbitrary caller-supplied encoding coefficients.
+
 ### RAID Functions
 
 Functions in the RAID section calculate and operate on XOR and P+Q parity found
@@ -236,6 +272,7 @@ ISA-L source [repo] includes unit tests, performance tests and other utilities.
 
 Examples:
 - [ec example]
+- [EC parity verification example]
 - [raid example]
 - [crc example]
 - [igzip examples]
@@ -245,6 +282,7 @@ Examples:
 
 [repo]: https://github.com/intel/isa-l
 [ec example]: https://github.com/intel/isa-l/blob/master/examples/ec/ec_simple_example.c
+[EC parity verification example]: https://github.com/intel/isa-l/blob/master/examples/ec/ec_parity_check_example.c
 [raid example]: https://github.com/intel/isa-l/blob/master/raid/xor_example.c
 [crc example]: https://github.com/intel/isa-l/blob/master/crc/crc64_example.c
 [crc combine example]: https://github.com/intel/isa-l/blob/master/examples/crc/crc_combine_example.c

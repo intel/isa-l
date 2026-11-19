@@ -202,6 +202,10 @@ set(ERASURE_CODE_HEADERS
 # Add to main extern headers list
 list(APPEND EXTERN_HEADERS ${ERASURE_CODE_HEADERS})
 
+add_executable(ec_parity_check_example examples/ec/ec_parity_check_example.c)
+target_link_libraries(ec_parity_check_example PRIVATE isal)
+target_include_directories(ec_parity_check_example PRIVATE include)
+
 # Add test applications for erasure_code module
 if(ISAL_BUILD_TESTS)
     # Check tests (unit tests that are run by CTest)
