@@ -225,7 +225,7 @@ crc32_iscsi_fusion_p8_c10_asm:
 
     adrp    const_addr, .Lp2048_symbol
     add     const_addr, const_addr, :lo12:.Lp2048_symbol
-    ld1d    z16.d,  p0/z,  [const_addr]     // acceleration constant for the vector procesing part
+    ld1d    z16.d,  p0/z,  [const_addr]     // acceleration constant for the vector processing part
 
     add bufferN, bufferN, pmull_blk_size
     sub len, len, blk_size

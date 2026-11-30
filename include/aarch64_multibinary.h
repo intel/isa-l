@@ -34,7 +34,7 @@
 #include "aarch64_label.h"
 #ifdef __ASSEMBLY__
 /**
- * # mbin_interface : the wrapper layer for isal-l api
+ * # mbin_interface : the wrapper layer for ISA-L API
  *
  * ## references:
  * * https://sourceware.org/git/gitweb.cgi?p=glibc.git;a=blob;f=sysdeps/aarch64/dl-trampoline.S
@@ -42,10 +42,10 @@
  * * https://static.docs.arm.com/ihi0057/b/IHI0057B_aadwarf64.pdf?_ga=2.80574487.1870739014.1564969896-1634778941.1548729310
  *
  * ## Usage:
- * 	1. Define dispather function
+ * 	1. Define dispatcher function
  * 	2. name must be \name\()_dispatcher
  * 	3. Prototype should be *"void * \name\()_dispatcher"*
- * 	4. The dispather should return the right function pointer , revision and a string information .
+ * 	4. The dispatcher should return the right function pointer , revision and a string information .
  **/
 .macro mbin_interface name:req
 	.extern cdecl(\name\()_dispatcher)
@@ -264,7 +264,7 @@ static inline int sysctlEnabled(const char* name){
  * Read system registers(MRS) is forbidden in userspace. If executed, it
  * will raise illegal instruction error. Kernel provides a solution for
  * this issue. The solution depends on HWCAP_CPUID flags. Reference(1)
- * describes how to use it. It provides a "illegal insstruction" handler
+ * describes how to use it. It provides an "illegal instruction" handler
  * in kernel space, the handler will execute MRS and return the correct
  * value to userspace.
  *
@@ -275,7 +275,7 @@ static inline int sysctlEnabled(const char* name){
  *
  * NOTICE:
  *     - HWCAP_CPUID should be available. Otherwise it returns reserve value
- *     - It MUST be called inside dispather.
+ *     - It MUST be called inside dispatcher.
  *     - It MUST meet the HWCAP requirements
  *
  * Example:

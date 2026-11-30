@@ -35,16 +35,16 @@
 #ifdef __ASSEMBLY__
 
 /**
- * # mbin_interface : the wrapper layer for isa-l api
+ * # mbin_interface : the wrapper layer for ISA-L API
  *
  * ## references:
  * * aarch64_multibinary.h
  * ## Usage:
  *
- * 	1. Define dispather function
+ * 	1. Define dispatcher function
  * 	2. name must be \name\()_dispatcher
  * 	3. Prototype should be *"void * \name\()_dispatcher"*
- * 	4. The dispather should return the right function pointer , revision and a string information .
+ * 	4. The dispatcher should return the right function pointer , revision and a string information .
  * 	5. The stack pointer sp must be 16-byte aligned under the standard RISC-V psABI.
  *     So we set aside 80 as multiple of 16-byte for stack alignment even we don't use all of them.
  **/
