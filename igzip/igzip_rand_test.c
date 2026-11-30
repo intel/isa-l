@@ -2877,7 +2877,7 @@ test_inflate_out_overflow(uint8_t *z_buf, uint32_t z_size, char *out)
 {
         struct inflate_state state;
         uint8_t out_buf[8];
-        uint32_t size, out_size = strlen(out);
+        uint32_t size, out_size = (uint32_t) strlen(out);
         int ret;
 
         for (size = 0; size <= out_size; size++) {
