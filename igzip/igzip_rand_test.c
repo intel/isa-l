@@ -2682,13 +2682,33 @@ start_full_flush(struct isal_zstream *stream, uint32_t level, uint8_t *level_buf
         return isal_deflate(stream);
 }
 
+/* test_full_flush_pending_marker() starts the full flush at the start of the stream, after a sync
+ * flush, or after a dictionary */
+#define PENDING_MARKER_STARTS 3
+#define PENDING_MARKER_CASES  ((ISAL_DEF_MAX_LEVEL - ISAL_DEF_MIN_LEVEL + 1) * PENDING_MARKER_STARTS)
+#define PENDING_MARKER_ALL    ((1u << PENDING_MARKER_CASES) - 1)
+
+/* Not every input can leave the sync marker pending at every level and start, so check further
+ * inputs until each level and start has been checked, but at most this many */
+#define PENDING_MARKER_MAX_INPUTS 64
+
+static const char *pending_marker_start_name[PENDING_MARKER_STARTS] = { "", " after a sync flush",
+                                                                        " after a dictionary" };
+
+static uint32_t
+pending_marker_case(uint32_t level, uint32_t start)
+{
+        return 1u << ((level - ISAL_DEF_MIN_LEVEL) * PENDING_MARKER_STARTS + start);
+}
+
 /* Leave the sync marker of a full flush pending at each level, then complete the stream with
  * more input. When the full flush follows a sync flush or a dictionary, the internal buffer
  * holds IGZIP_HIST_SIZE bytes of history, and the new input does not fit next to it. When the
  * full flush starts the stream, no history is kept. The data after the sync marker must
- * decompress on its own. */
+ * decompress on its own. A level and start at which no tried input and output size leaves the
+ * sync marker pending is skipped; each level and start that is checked is added to *checked. */
 int
-test_full_flush_pending_marker(uint8_t *in_buf, uint32_t in_size)
+test_full_flush_pending_marker(uint8_t *in_buf, uint32_t in_size, uint32_t *checked)
 {
         int ret = IGZIP_COMP_OK;
         struct isal_zstream stream;
@@ -2696,7 +2716,6 @@ test_full_flush_pending_marker(uint8_t *in_buf, uint32_t in_size)
         uint32_t i, j, level, start, prefix, first, out_size, prefix_out, full_out, pending_out;
         uint32_t marker, found, period, data_size, z_size;
         const uint32_t second = IGZIP_HIST_SIZE + 8 * 1024;
-        const char *start_name[] = { "", " after a sync flush", " after a dictionary" };
         uint8_t *z_buf, *data, *level_buf;
         int state;
 
@@ -2723,7 +2742,7 @@ test_full_flush_pending_marker(uint8_t *in_buf, uint32_t in_size)
         for (level = ISAL_DEF_MIN_LEVEL; level <= ISAL_DEF_MAX_LEVEL && !ret; level++) {
                 /* The full flush starts the stream, follows a sync flush, or follows a
                  * dictionary */
-                for (start = 0; start < 3 && !ret; start++) {
+                for (start = 0; start < PENDING_MARKER_STARTS && !ret; start++) {
                         prefix = start ? IGZIP_HIST_SIZE : 0;
 
                         /* Find input and output sizes for the full flush that leave its sync
@@ -2803,9 +2822,10 @@ test_full_flush_pending_marker(uint8_t *in_buf, uint32_t in_size)
                         if (ret) {
                                 printf("Failed on compress with a pending full flush sync marker "
                                        "at level %u%s\n",
-                                       level, start_name[start]);
+                                       level, pending_marker_start_name[start]);
                                 print_error(ret);
-                        }
+                        } else
+                                *checked |= pending_marker_case(level, start);
                 }
         }
 
@@ -2814,6 +2834,31 @@ test_full_flush_pending_marker_exit:
         free(level_buf);
         free(data);
         free(z_buf);
+
+        return ret;
+}
+
+/* Fail for each level and start at which test_full_flush_pending_marker() has not checked a
+ * pending sync marker */
+int
+check_full_flush_pending_marker_cases(uint32_t checked)
+{
+        int ret = IGZIP_COMP_OK;
+        uint32_t level, start;
+
+        for (level = ISAL_DEF_MIN_LEVEL; level <= ISAL_DEF_MAX_LEVEL; level++) {
+                for (start = 0; start < PENDING_MARKER_STARTS; start++) {
+                        if (checked & pending_marker_case(level, start))
+                                continue;
+
+                        printf("Failed to leave a full flush sync marker pending at level %u%s\n",
+                               level, pending_marker_start_name[start]);
+                        ret = COMPRESS_GENERAL_ERROR;
+                }
+        }
+
+        if (ret)
+                print_error(ret);
 
         return ret;
 }
@@ -3327,7 +3372,7 @@ main(int argc, char *argv[])
 {
         int ret = 0, fin_ret = IGZIP_COMP_OK;
         size_t i = 0, j = 0;
-        uint32_t in_size = 0, offset = 0;
+        uint32_t in_size = 0, offset = 0, pending_marker_checked = 0;
         uint8_t *in_buf = NULL;
         struct isal_hufftables hufftables_custom, hufftables_sub;
         uint64_t iterations, large_buf_size;
@@ -3594,13 +3639,31 @@ exit_stateful_sync_flush:
 
                 ret |= test_full_flush(in_buf, in_size);
                 ret |= test_full_flush_pending(in_buf, in_size);
-                ret |= test_full_flush_pending_marker(in_buf, in_size);
+                ret |= test_full_flush_pending_marker(in_buf, in_size, &pending_marker_checked);
 
                 in_buf -= offset;
 
                 if (ret)
                         break;
         }
+
+        /* Check further inputs until each level and start has left a sync marker pending */
+        for (i = 0;
+             !ret && pending_marker_checked != PENDING_MARKER_ALL && i < PENDING_MARKER_MAX_INPUTS;
+             i++) {
+                in_size = get_rand_data_length();
+                offset = rand() % (IBUF_SIZE + 1 - in_size);
+                in_buf += offset;
+
+                create_rand_repeat_data(in_buf, in_size);
+
+                ret = test_full_flush_pending_marker(in_buf, in_size, &pending_marker_checked);
+
+                in_buf -= offset;
+        }
+
+        if (!ret)
+                ret = check_full_flush_pending_marker_cases(pending_marker_checked);
 
 exit_stateful_full_flush:
         printf("%s\n", ret ? "Fail" : "Pass");
