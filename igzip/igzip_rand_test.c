@@ -3122,6 +3122,414 @@ test_inflate_errors(void)
         return ret;
 }
 
+/* Base lengths and extra bits of the length symbols 257 to 285 */
+static const uint16_t len_base[] = { 3,  4,  5,  6,   7,   8,   9,   10,  11, 13,
+                                     15, 17, 19, 23,  27,  31,  35,  43,  51, 59,
+                                     67, 83, 99, 115, 131, 163, 195, 227, 258 };
+static const uint8_t len_extra[] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
+                                     2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 };
+
+/* Base distances and extra bits of the distance symbols */
+static const uint16_t dist_base[] = {
+        1,   2,   3,   4,   5,   7,    9,    13,   17,   25,   33,   49,   65,    97,    129,
+        193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
+};
+static const uint8_t dist_extra[] = { 0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
+                                      6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 };
+
+/*
+ * Code lengths of the dynamic blocks in test_inflate_copies(). Literals 'a' to 'f' and lengths 3
+ * to 6 have 4-bit codes, so up to three symbols share one decode table entry. The codes of all
+ * literals other than lower case letters, and of lengths 131 to 257, are longer than
+ * ISAL_DECODE_LONG_BITS, and the codes of distances 7 to 12 and above 8192 are longer than
+ * ISAL_DECODE_SHORT_BITS. Both codes are complete.
+ */
+static const struct {
+        uint16_t first, last;
+        uint8_t len;
+} dyn_lit_lens[] = {
+        { 'a', 'f', 4 },    { 257, 260, 4 },    { 261, 264, 5 },    { 265, 272, 6 },
+        { 256, 256, 7 },    { 273, 280, 7 },    { 'g', 'z', 9 },    { 285, 285, 9 },
+        { '0', '9', 13 },   { 'A', 'Z', 13 },   { 281, 284, 13 },   { 0x00, 0x2f, 14 },
+        { 0x3a, 0x40, 14 }, { 0x5b, 0x60, 14 }, { 0x7b, 0x9b, 14 }, { 0x9c, 0xff, 15 }
+};
+static const uint8_t dyn_dist_lens[30] = { 3, 4, 2, 4, 3, 11, 12, 4, 4, 5, 5,  5,  6,  6,  6,
+                                           5, 6, 7, 7, 7, 7,  6,  7, 8, 9, 10, 13, 14, 15, 15 };
+
+/* The Huffman codes of a block with fixed or dynamic codes */
+struct block_codes {
+        int dynamic;
+        uint16_t lit_code[288];
+        uint8_t lit_len[288];
+        uint16_t dist_code[30];
+        uint8_t dist_len[30];
+};
+
+/* Assigns canonical Huffman codes to code lengths, as in RFC 1951 section 3.2.2 */
+static void
+make_canonical_codes(uint16_t *codes, const uint8_t *lens, uint32_t count)
+{
+        uint32_t len_count[16] = { 0 }, next_code[16], code = 0, i;
+
+        for (i = 0; i < count; i++)
+                len_count[lens[i]]++;
+        len_count[0] = 0;
+        for (i = 1; i < 16; i++) {
+                code = (code + len_count[i - 1]) << 1;
+                next_code[i] = code;
+        }
+        for (i = 0; i < count; i++)
+                if (lens[i] != 0)
+                        codes[i] = (uint16_t) next_code[lens[i]]++;
+}
+
+static void
+init_block_codes(struct block_codes *fixed, struct block_codes *dyn)
+{
+        uint32_t i, j;
+
+        memset(fixed, 0, sizeof(*fixed));
+        for (i = 0; i < 288; i++)
+                fixed->lit_len[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+        memset(fixed->dist_len, 5, sizeof(fixed->dist_len));
+
+        memset(dyn, 0, sizeof(*dyn));
+        dyn->dynamic = 1;
+        for (i = 0; i < sizeof(dyn_lit_lens) / sizeof(dyn_lit_lens[0]); i++)
+                for (j = dyn_lit_lens[i].first; j <= dyn_lit_lens[i].last; j++)
+                        dyn->lit_len[j] = dyn_lit_lens[i].len;
+        memcpy(dyn->dist_len, dyn_dist_lens, sizeof(dyn->dist_len));
+
+        make_canonical_codes(fixed->lit_code, fixed->lit_len, 288);
+        make_canonical_codes(fixed->dist_code, fixed->dist_len, 30);
+        make_canonical_codes(dyn->lit_code, dyn->lit_len, 288);
+        make_canonical_codes(dyn->dist_code, dyn->dist_len, 30);
+}
+
+#define COPY_DATA_SIZE (64 * 1024)
+#define COPY_COMP_SIZE (64 * 1024)
+#define COPY_PAD       512 /* Bytes checked after the output space, and garbage after the input */
+
+/* A deflate stream written symbol by symbol, and the data it decompresses to */
+struct copy_stream {
+        struct bit_writer bw;
+        const struct block_codes *codes;
+        uint32_t rand;
+        uint8_t *comp;
+        uint32_t comp_size;
+        uint8_t *data;
+        uint32_t data_size;
+        uint8_t *in_buf;
+        uint8_t *out_buf;
+};
+
+static void
+copy_stream_init(struct copy_stream *s, uint32_t seed)
+{
+        s->bw.next = s->comp;
+        s->bw.bits = 0;
+        s->bw.count = 0;
+        s->rand = seed;
+        s->comp_size = 0;
+        s->data_size = 0;
+}
+
+/* Xorshift, so the streams do not depend on rand() */
+static uint32_t
+copy_stream_rand(struct copy_stream *s)
+{
+        s->rand ^= s->rand << 13;
+        s->rand ^= s->rand >> 17;
+        s->rand ^= s->rand << 5;
+        return s->rand;
+}
+
+static void
+copy_stream_block_start(struct copy_stream *s, const struct block_codes *codes, int final)
+{
+        static const uint8_t code_len_order[19] = { 16, 17, 18, 0, 8,  7, 9,  6, 10, 5,
+                                                    11, 4,  12, 3, 13, 2, 14, 1, 15 };
+        uint32_t i;
+
+        s->codes = codes;
+        write_bits(&s->bw, final, 1);
+        write_bits(&s->bw, codes->dynamic ? 2 : 1, 2);
+        if (!codes->dynamic)
+                return;
+
+        /* All 286 lit/len and 30 distance code lengths, with a 4-bit code for each length */
+        write_bits(&s->bw, 286 - 257, 5);
+        write_bits(&s->bw, 30 - 1, 5);
+        write_bits(&s->bw, 19 - 4, 4);
+        for (i = 0; i < 19; i++)
+                write_bits(&s->bw, code_len_order[i] < 16 ? 4 : 0, 3);
+        for (i = 0; i < 286; i++)
+                write_code(&s->bw, codes->lit_len[i], 4);
+        for (i = 0; i < 30; i++)
+                write_code(&s->bw, codes->dist_len[i], 4);
+}
+
+/* Writes the end of block symbol, and pads the last byte of the final block */
+static void
+copy_stream_block_end(struct copy_stream *s, int final)
+{
+        write_code(&s->bw, s->codes->lit_code[256], s->codes->lit_len[256]);
+        if (final) {
+                write_bits(&s->bw, 0, 7);
+                s->comp_size = (uint32_t) (s->bw.next - s->comp);
+        }
+}
+
+/* Writes a random literal. With dynamic codes, three in four literals have 4-bit codes. */
+static void
+copy_stream_lit(struct copy_stream *s)
+{
+        uint32_t r = copy_stream_rand(s);
+        uint8_t lit = (uint8_t) (r >> 24);
+
+        if (s->codes->dynamic && (r & 3) != 0)
+                lit = (uint8_t) ('a' + (r >> 8) % 6);
+
+        write_code(&s->bw, s->codes->lit_code[lit], s->codes->lit_len[lit]);
+        s->data[s->data_size++] = lit;
+}
+
+static void
+copy_stream_match(struct copy_stream *s, uint32_t len, uint32_t dist)
+{
+        uint32_t l = 28, d = 29, i;
+
+        while (len < len_base[l])
+                l--;
+        while (dist < dist_base[d])
+                d--;
+
+        write_code(&s->bw, s->codes->lit_code[257 + l], s->codes->lit_len[257 + l]);
+        write_bits(&s->bw, len - len_base[l], len_extra[l]);
+        write_code(&s->bw, s->codes->dist_code[d], s->codes->dist_len[d]);
+        write_bits(&s->bw, dist - dist_base[d], dist_extra[d]);
+
+        for (i = 0; i < len; i++, s->data_size++)
+                s->data[s->data_size] = s->data[s->data_size - dist];
+}
+
+/*
+ * Writes literals until there are dist bytes of data, then a match at distance dist of each
+ * length, after 0 to 3 literals
+ */
+static void
+copy_stream_matches(struct copy_stream *s, const uint16_t *lens, uint32_t len_count, uint32_t dist)
+{
+        uint32_t i, j;
+
+        while (s->data_size < dist)
+                copy_stream_lit(s);
+
+        for (i = 0; i < len_count; i++) {
+                for (j = 0; j < i % 4; j++)
+                        copy_stream_lit(s);
+                copy_stream_match(s, lens[i], dist);
+        }
+}
+
+/* Copies size bytes of the stream from offset to in_buf, followed by garbage */
+static uint8_t *
+copy_stream_input(struct copy_stream *s, uint32_t offset, uint32_t size)
+{
+        uint32_t i;
+
+        memcpy(s->in_buf, s->comp + offset, size);
+        for (i = 0; i < COPY_PAD; i++)
+                s->in_buf[size + i] = (uint8_t) (0xa5 ^ i);
+
+        return s->in_buf + size;
+}
+
+/*
+ * Inflates the first in_size bytes of the stream into out_size bytes of output space. When
+ * in_chunk is 0, inflate is stateless. Otherwise it is stateful and gets in_chunk bytes of input
+ * per call. Garbage follows each piece of input, so a decoder that uses bytes past avail_in
+ * decodes wrong data. Checks the return code and the output, that inflate writes nothing past the
+ * output space, and that next_in + avail_in and next_out + avail_out are the ends of the buffers.
+ */
+static int
+inflate_copy_stream(struct copy_stream *s, const char *name, uint32_t in_size, uint32_t out_size,
+                    uint32_t in_chunk)
+{
+        struct inflate_state state;
+        uint8_t *in_end = s->in_buf;
+        uint32_t given, calls, expect_out, i;
+        int ret = ISAL_DECOMP_OK, expect;
+
+        for (i = 0; i < COPY_PAD; i++)
+                s->out_buf[out_size + i] = (uint8_t) (0x5a ^ i);
+
+        isal_inflate_init(&state);
+        state.next_out = s->out_buf;
+        state.avail_out = out_size;
+
+        if (in_chunk == 0) {
+                in_end = copy_stream_input(s, 0, in_size);
+                state.next_in = s->in_buf;
+                state.avail_in = in_size;
+                ret = isal_inflate_stateless(&state);
+        } else {
+                given = 0;
+                for (calls = 0; calls <= 2 * in_size; calls++) {
+                        if (state.avail_in == 0 && given < in_size) {
+                                state.avail_in =
+                                        in_size - given < in_chunk ? in_size - given : in_chunk;
+                                in_end = copy_stream_input(s, given, state.avail_in);
+                                state.next_in = s->in_buf;
+                                given += state.avail_in;
+                        }
+                        ret = isal_inflate(&state);
+                        if (ret != ISAL_DECOMP_OK || state.block_state == ISAL_BLOCK_FINISH)
+                                break;
+                }
+                if (ret == ISAL_DECOMP_OK && state.block_state != ISAL_BLOCK_FINISH)
+                        ret = ISAL_END_INPUT;
+        }
+
+        if (in_size < s->comp_size)
+                expect = ISAL_END_INPUT;
+        else if (out_size < s->data_size)
+                expect = ISAL_OUT_OVERFLOW;
+        else
+                expect = ISAL_DECOMP_OK;
+        expect_out = out_size < s->data_size ? out_size : s->data_size;
+
+        if (ret != expect || state.total_out > expect_out ||
+            (expect != ISAL_END_INPUT && state.total_out != expect_out) ||
+            state.next_out != s->out_buf + state.total_out ||
+            state.avail_out != out_size - state.total_out ||
+            state.next_in + state.avail_in != in_end ||
+            memcmp(s->out_buf, s->data, state.total_out) != 0) {
+                printf("Inflate %s of %s, %u of %u bytes into %u of %u bytes: ret %d (expected "
+                       "%d) total_out %u next_out %+ld avail_out %u next_in %+ld avail_in %u\n",
+                       in_chunk ? "stateful" : "stateless", name, in_size, s->comp_size, out_size,
+                       s->data_size, ret, expect, state.total_out,
+                       (long) (state.next_out - s->out_buf), state.avail_out,
+                       (long) (state.next_in - s->in_buf), state.avail_in);
+                return INFLATE_GENERAL_ERROR;
+        }
+
+        for (i = 0; i < COPY_PAD; i++) {
+                if (s->out_buf[out_size + i] != (uint8_t) (0x5a ^ i)) {
+                        printf("Inflate %s of %s into %u bytes wrote past the output space\n",
+                               in_chunk ? "stateful" : "stateless", name, out_size);
+                        return OVERFLOW_TEST_ERROR;
+                }
+        }
+
+        return IGZIP_COMP_OK;
+}
+
+/*
+ * Inflates streams with matches at distances that decoders may copy with overlapping vector
+ * stores, and inflates them with the end of the output space and the end of the input at each
+ * symbol, where decoders leave loops that do not check each store and read
+ */
+int
+test_inflate_copies(void)
+{
+        static const uint16_t long_lens[] = { 63,  64,  65,  100, 127, 128,
+                                              129, 200, 255, 256, 257, 258 };
+        static const uint32_t far_dists[] = { 48,  63,  64,  65,   100,  255,
+                                              256, 257, 258, 1000, 4097, 32768 };
+        static const uint16_t sweep_lens[] = { 3,  4,  5,  6,  7,  8,  9,  10, 15,  16,  17,
+                                               18, 31, 32, 33, 34, 63, 64, 65, 100, 200, 258 };
+        static const uint32_t sweep_dists[] = { 1, 2, 3, 5, 7, 9, 15, 16, 31, 32, 258 };
+        static const uint32_t in_chunks[] = { 1, 7, 8, 9, 31 };
+        /* Covers the 320 bytes of output space that the aarch64 fast path keeps free, and more */
+        const uint32_t out_extra = 400;
+        struct block_codes *codes;
+        struct copy_stream s;
+        uint16_t lens[64];
+        uint32_t len_count = 0, dist, i, j, k, size;
+        char name[64];
+        int ret = MALLOC_FAILED;
+
+        codes = malloc(2 * sizeof(*codes));
+        s.comp = malloc(COPY_COMP_SIZE);
+        s.data = malloc(COPY_DATA_SIZE);
+        s.in_buf = malloc(COPY_COMP_SIZE + COPY_PAD);
+        s.out_buf = malloc(COPY_DATA_SIZE + out_extra + COPY_PAD);
+        if (codes == NULL || s.comp == NULL || s.data == NULL || s.in_buf == NULL ||
+            s.out_buf == NULL)
+                goto exit_copies_test;
+
+        init_block_codes(&codes[0], &codes[1]);
+
+        /* Every length up to 40, so copies end at each byte of two vector stores, then longer ones
+         */
+        for (i = 3; i <= 40; i++)
+                lens[len_count++] = (uint16_t) i;
+        for (i = 0; i < sizeof(long_lens) / sizeof(long_lens[0]); i++)
+                lens[len_count++] = long_lens[i];
+
+        /* Single blocks with fixed or dynamic codes, and matches of each length at one distance */
+        ret = IGZIP_COMP_OK;
+        for (i = 0; i < 34 + sizeof(far_dists) / sizeof(far_dists[0]) && !ret; i++) {
+                dist = i < 34 ? i + 1 : far_dists[i - 34];
+                for (j = 0; j < 2 && !ret; j++) {
+                        snprintf(name, sizeof(name), "%s block with distance %u",
+                                 j ? "dynamic" : "fixed", dist);
+                        copy_stream_init(&s, 2 * dist + j);
+                        copy_stream_block_start(&s, &codes[j], 1);
+                        copy_stream_matches(&s, lens, len_count, dist);
+                        copy_stream_block_end(&s, 1);
+
+                        ret = inflate_copy_stream(&s, name, s.comp_size, s.data_size, 0);
+                        if (!ret)
+                                ret = inflate_copy_stream(&s, name, s.comp_size,
+                                                          s.data_size + out_extra, 0);
+                        if (!ret)
+                                ret = inflate_copy_stream(&s, name, s.comp_size, s.data_size,
+                                                          s.comp_size);
+                }
+        }
+
+        /*
+         * A block with fixed codes then one with dynamic codes, or the reverse, inflated into each
+         * output space size, from the input with up to 32 bytes cut off, and in pieces
+         */
+        for (i = 0; i < sizeof(sweep_dists) / sizeof(sweep_dists[0]) && !ret; i++) {
+                dist = sweep_dists[i];
+                for (j = 0; j < 2 && !ret; j++) {
+                        snprintf(name, sizeof(name), "%s blocks with distance %u",
+                                 j ? "dynamic and fixed" : "fixed and dynamic", dist);
+                        copy_stream_init(&s, 2 * dist + j + 1000);
+                        copy_stream_block_start(&s, &codes[j], 0);
+                        copy_stream_matches(&s, sweep_lens,
+                                            sizeof(sweep_lens) / sizeof(sweep_lens[0]), dist);
+                        copy_stream_block_end(&s, 0);
+                        copy_stream_block_start(&s, &codes[1 - j], 1);
+                        copy_stream_matches(&s, sweep_lens,
+                                            sizeof(sweep_lens) / sizeof(sweep_lens[0]), dist);
+                        copy_stream_block_end(&s, 1);
+
+                        for (size = 0; size <= s.data_size + out_extra && !ret; size++)
+                                ret = inflate_copy_stream(&s, name, s.comp_size, size, 0);
+                        for (size = s.comp_size - 32; size < s.comp_size && !ret; size++)
+                                ret = inflate_copy_stream(&s, name, size, s.data_size + out_extra,
+                                                          0);
+                        for (k = 0; k < sizeof(in_chunks) / sizeof(in_chunks[0]) && !ret; k++)
+                                ret = inflate_copy_stream(&s, name, s.comp_size, s.data_size,
+                                                          in_chunks[k]);
+                }
+        }
+
+exit_copies_test:
+        free(codes);
+        free(s.comp);
+        free(s.data);
+        free(s.in_buf);
+        free(s.out_buf);
+
+        return ret;
+}
+
 int
 test_large(uint8_t *in_buf, uint32_t in_size, uint64_t large_size)
 {
@@ -3775,6 +4183,16 @@ exit_stateful_change_flush:
         printf("igzip_rand_test inflate   Negative:     ");
 
         ret = test_inflate_errors();
+
+        if (options.verbose)
+                printf("................");
+        printf("%s\n", ret ? "Fail" : "Pass");
+        if (ret)
+                goto main_exit;
+
+        printf("igzip_rand_test inflate   Copies:       ");
+
+        ret = test_inflate_copies();
 
         if (options.verbose)
                 printf("................");
