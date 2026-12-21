@@ -64,7 +64,11 @@ mbin_interface_base isal_deflate_icf_body_lvl2, isal_deflate_icf_body_hash_hist_
 #endif
 mbin_interface	isal_deflate_hash_lvl2
 mbin_interface	isal_deflate_hash_lvl0
-mbin_interface_base encode_deflate_icf, encode_deflate_icf_base
+#if HAVE_RVV
+    mbin_interface	encode_deflate_icf
+#else
+    mbin_interface_base encode_deflate_icf, encode_deflate_icf_base
+#endif
 #if HAVE_RVV
     mbin_interface	set_long_icf_fg
 #else

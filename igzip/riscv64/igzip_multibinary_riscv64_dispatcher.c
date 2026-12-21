@@ -155,6 +155,12 @@ DEFINE_INTERFACE_DISPATCHER(isal_update_histogram)
 #endif
         return isal_update_histogram_base;
 }
+extern struct deflate_icf *
+encode_deflate_icf_riscv64(struct deflate_icf *, struct deflate_icf *, struct BitBuf2 *,
+                           struct hufftables_icf *);
+extern struct deflate_icf *
+encode_deflate_icf_base(struct deflate_icf *, struct deflate_icf *, struct BitBuf2 *,
+                        struct hufftables_icf *);
 
 DEFINE_INTERFACE_DISPATCHER(set_long_icf_fg)
 {
@@ -163,4 +169,13 @@ DEFINE_INTERFACE_DISPATCHER(set_long_icf_fg)
                 return set_long_icf_fg_rvv;
 #endif
         return set_long_icf_fg_base;
+}
+
+DEFINE_INTERFACE_DISPATCHER(encode_deflate_icf)
+{
+#if HAVE_RVV
+        if (getauxval(AT_HWCAP) & HWCAP_RV('V'))
+                return encode_deflate_icf_riscv64;
+#endif
+        return encode_deflate_icf_base;
 }

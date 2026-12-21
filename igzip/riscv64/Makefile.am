@@ -34,6 +34,7 @@ lsrc_riscv64 += \
 	igzip/riscv64/igzip_isal_adler32_rvv128.S \
 	igzip/riscv64/igzip_deflate_hash_riscv64.S \
 	igzip/riscv64/compare258_rvv.S \
+	igzip/riscv64/encode_df_riscv64.S \
 	igzip/riscv64/igzip_icf_body_hash_hist_rvv.c \
 	igzip/riscv64/igzip_icf_finish_hash_hist_rvv.c \
 	igzip/riscv64/igzip_deflate_body_rvv.c \
