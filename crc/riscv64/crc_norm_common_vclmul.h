@@ -40,6 +40,8 @@
     xori seed, seed, -1
     li a3, 0
     li t1, 128
+    andi t0, buf, 7
+    bnez t0, .crc_tab_pre
     bgeu len, t1, .crc_clmul_pre
 
 .crc_tab_pre:
