@@ -40,13 +40,13 @@ crc16_t10dif_vclmul:
     # initialize seed for calculation in CRC32 format
     slli a0, a0, 16
     xori a0, a0, -1
-    addi sp, sp, -8
+    addi sp, sp, -16
     sd ra, (sp)
 1:
     auipc ra, %pcrel_hi(crc16_t10dif_vclmul_internal)
     jalr  ra, %pcrel_lo(1b)(ra)
     ld ra, (sp)
-    addi sp, sp, 8
+    addi sp, sp, 16
     xori a0, a0, -1
     srliw a0, a0, 16
     ret
