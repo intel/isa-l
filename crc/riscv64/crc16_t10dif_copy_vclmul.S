@@ -45,6 +45,9 @@ crc16_t10dif_copy_vclmul:
     # initialize seed for calculation in CRC32 format
     slli a0, a0, 16
     li t1, 128
+    or t0, a1, a2
+    andi t0, t0, 7
+    bnez t0, .crc_table_loop_pre
     bgeu a3, t1, .crc_fold
 
 .crc_table_loop_pre:
