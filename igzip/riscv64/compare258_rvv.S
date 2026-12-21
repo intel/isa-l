@@ -86,7 +86,7 @@ compare_rvv:
 	vmsne.vv v3, v1, v2		// mask: differing bytes
 	vfirst.m a4, v3		// first mismatch index, or -1
 	bltz	a4, .Lcmp_advance	// -1 -> whole chunk matches
-	add	a0, t1, a4		// mismatch at byte (count + a4)
+	addw	a0, t1, a4		// mismatch at byte (count + a4), sign-extended per psABI
 	ret
 .Lcmp_advance:
 	add	a0, a0, t3
