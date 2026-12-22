@@ -42,13 +42,13 @@ crc32_iscsi_refl_vclmul:
     mv a1, a0
     mv a0, a7
     xori a0, a0, -1
-    addi sp, sp, -8
+    addi sp, sp, -16
     sd ra, (sp)
 1:
     auipc ra, %pcrel_hi(crc32_iscsi_refl_vclmul_internal)
     jalr  ra, %pcrel_lo(1b)(ra)
     ld ra, (sp)
-    addi sp, sp, 8
+    addi sp, sp, 16
     xori a0, a0, -1
     ret
 #endif
