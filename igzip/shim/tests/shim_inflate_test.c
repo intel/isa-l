@@ -28,7 +28,7 @@
 **********************************************************************/
 
 /*
- * Regression test for the zlib-compatibility shim's inflate() input accounting.
+ * Regression tests for the zlib-compatibility shim's inflate functions.
  *
  * A previous "trailer over-consumption" workaround in shim_inflate.c rewound
  * next_in by (8 - avail_in) whenever a raw-deflate stream finished with
@@ -269,6 +269,20 @@ run_case(const struct vector *v, unsigned int trail, unsigned int split)
         inflateEnd(&strm);
 }
 
+static void
+test_invalid_window_bits(void)
+{
+        z_stream strm = { .msg = "stale", .state = &strm };
+
+        CHECK(inflateInit2_(&strm, 47) == Z_STREAM_ERROR, "expected windowBits=47 to be rejected");
+        CHECK(strm.state == NULL, "inflateInit2_ did not clear state on failure");
+        CHECK(strm.msg == NULL, "inflateInit2_ did not clear msg on failure");
+
+        /* Do not pass the sentinel to inflateEnd if the check above failed. */
+        if (strm.state == NULL)
+                inflateEnd(&strm);
+}
+
 int
 main(void)
 {
@@ -278,6 +292,9 @@ main(void)
                 { "empty", vec_empty, (unsigned int) sizeof(vec_empty), vec_empty_out },
         };
         unsigned int v, trail, split, total;
+
+        printf("shim_inflate_test: invalid windowBits\n");
+        test_invalid_window_bits();
 
         printf("shim_inflate_test: raw-deflate input accounting\n");
 
