@@ -44,6 +44,10 @@ inflateInit2_(z_streamp strm, int windowBits)
                 return Z_STREAM_ERROR;
         }
 
+        /* Callers may call inflateEnd() and read msg even if initialization fails. */
+        strm->state = NULL;
+        strm->msg = NULL;
+
         struct inflate_state *isal_strm_inflate =
                 (struct inflate_state *) malloc(sizeof(struct inflate_state));
         if (!isal_strm_inflate) {
