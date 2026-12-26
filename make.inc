@@ -232,6 +232,12 @@ $(O)/%.o: $(host_cpu)/%.S
 	@echo "  ---> Building $< $(msg)"
 	@$(AS) $(ASFLAGS) -o $@ $<
 
+# C5: the SVE2 eor3 fusion in the C1' table kernel is only complete at -O3 (16 eor3 / 0
+# z-spill); at -O2 it is partial (12 eor3 / 5 z-spill). The autotools rule for this lives in
+# erasure_code/aarch64/Makefile.am but targets a dead .lo path; Makefile.unx builds $(O)/%.o,
+# so set -O3 for this one object here. Appended after the global -O2, so -O3 wins.
+$(O)/gf_nvect_dot_prod_sve.o: CFLAGS += -O3
+
 $(O)/%.o   : $(host_cpu)/%.c
 	@echo "  ---> Building $< $(msg)"
 	@$(COMPILE.c) $(OUTPUT_OPTION) $<
