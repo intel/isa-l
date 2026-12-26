@@ -34,8 +34,16 @@ adler32_rvv:
   slli          t2, a0, 48
   srli          t2, t2, 48                           // t2: A = adler32 & 0xffff;
   srliw         t3, a0, 16                           // t3: B = adler32 >> 16;
+  mv            a5, a2                               // a5 = bytes left
   beqz          a2, 3f
+  li            a6, 1 << 24                          // max bytes per block, the sums can't overflow
 
+next_block:
+  mv            a2, a5
+  bleu          a2, a6, 4f
+  mv            a2, a6
+4:
+  sub           a5, a5, a2
   vsetvli       t0, a2, e64, m8, ta, ma
   vmv.v.i       v8, 0
   vmv.v.i       v16, 0
@@ -110,8 +118,9 @@ single:
   li            t0, 65521
   remu          t2, t2, t0                           // A = A % ADLER_MOD
   remu          t3, t3, t0                           // B = B % ADLER_MOD
+  bnez          a5, next_block
   slli          t3, t3, 16                           // B << 16
-  add           a0, t2, t3                           // a0 = A + B
+  addw          a0, t2, t3                           // a0 = A + B, sign-extended (ABI)
 
   ret
 #endif

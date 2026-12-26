@@ -117,6 +117,7 @@ finalize:
     sub     t6, t6, a4
     slli    t6, t6, 16
     or      a0, t5, t6
+    sext.w  a0, a0                  // the ABI wants 32-bit values sign-extended
 
     ret
     .size adler32_rvv128, .-adler32_rvv128
