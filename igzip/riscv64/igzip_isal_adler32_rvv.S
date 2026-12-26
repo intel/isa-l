@@ -120,7 +120,7 @@ single:
   remu          t3, t3, t0                           // B = B % ADLER_MOD
   bnez          a5, next_block
   slli          t3, t3, 16                           // B << 16
-  add           a0, t2, t3                           // a0 = A + B
+  addw          a0, t2, t3                           // a0 = A + B, sign-extended (ABI)
 
   ret
 #endif
