@@ -34,6 +34,7 @@ lsrc_aarch64 += \
 lsrc_aarch64 += \
 	crc/aarch64/crc16_t10dif_pmull.S \
 	crc/aarch64/crc16_t10dif_copy_pmull.S \
+	crc/aarch64/crc16_t10dif_copy_pmull_sha3.S \
 	crc/aarch64/crc32_ieee_norm_pmull.S \
 	crc/aarch64/crc64_ecma_refl_pmull.S \
 	crc/aarch64/crc64_ecma_norm_pmull.S \
