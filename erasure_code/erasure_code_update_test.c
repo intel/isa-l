@@ -1003,5 +1003,5 @@ exit:
         free(decode_matrix);
         free(invert_matrix);
         free(g_tbls);
-        return 0;
+        return re;
 }
