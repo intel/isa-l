@@ -35,6 +35,9 @@
 #ifndef HWCAP2_SVE2
 #define HWCAP2_SVE2 (1 << 1)
 #endif
+#ifndef HWCAP_SHA3
+#define HWCAP_SHA3 (1 << 17)
+#endif
 #endif
 
 extern uint16_t
@@ -42,6 +45,9 @@ crc16_t10dif_pmull(uint16_t, uint8_t *, uint64_t);
 
 extern uint16_t
 crc16_t10dif_copy_pmull(uint16_t, uint8_t *, uint8_t *, uint64_t);
+
+extern uint16_t
+crc16_t10dif_copy_pmull_sha3(uint16_t, uint8_t *, uint8_t *, uint64_t);
 
 extern uint32_t
 crc32_ieee_norm_pmull(uint32_t, uint8_t *, uint64_t);
@@ -109,6 +115,10 @@ DEFINE_INTERFACE_DISPATCHER(crc16_t10dif_copy)
 {
 #if defined(__linux__)
         unsigned long auxval = getauxval(AT_HWCAP);
+        /* eor3 (SHA3) fused fold loop; falls through to the plain PMULL kernel
+         * on hardware without SHA3. */
+        if ((auxval & (HWCAP_PMULL | HWCAP_SHA3)) == (HWCAP_PMULL | HWCAP_SHA3))
+                return crc16_t10dif_copy_pmull_sha3;
         if (auxval & HWCAP_PMULL)
                 return crc16_t10dif_copy_pmull;
 #elif defined(__APPLE__)
